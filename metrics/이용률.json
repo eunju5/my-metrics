@@ -1,0 +1,58 @@
+{
+  "id": "utilization_rate",
+  "name": "이용률",
+  "purpose": "월간 보고서에서 계약 중인 고객사 임직원이 서비스를 얼마나 신청했는지(임직원 100명당 신청 건수)와 전월 대비 증감",
+  "kind": "base",
+  "unit": "건/100명",
+  "decimals": 2,
+  "elements": {
+    "numerator": "그 달에 계약 기간이 걸친 고객사의 임직원이 그 달에 낸 신청 중, 신청일이 그 고객사의 계약 기간 안인 신청 건수 (서비스 종류 · 회차 여부와 관계없이 전부)",
+    "denominator": "그 달에 계약 기간이 걸친 고객사마다 임직원 수 × (그 달 안의 계약 일수 ÷ 그 달 일수)를 더한 값 (일할 계산). 한 달 내내 계약 중이면 임직원 수 그대로, 12월 10일에 계약이 끝나면 임직원 수의 10/31",
+    "period": "월 단위. 신청은 request_date가 그 달 1일부터 말일까지이면서 그 고객사의 계약 기간(contract_start ~ contract_end, 양 끝 포함) 안. 분모의 계약 일수도 같은 기간(그 달과 계약 기간이 겹치는 날, 양 끝 포함)으로 센다",
+    "filter": "그 달에 계약 기간이 하루라도 걸친 고객사만. 분자는 계약 기간 안의 신청, 분모는 계약 기간 안의 일수만 보아 같은 기간을 센다",
+    "exclusion": "그 달에 계약 기간이 걸치지 않는 고객사의 신청과 임직원 (계약 종료 후 · 계약 시작 전에 들어온 신청은 빠진다)",
+    "min_sample": {
+      "value": null,
+      "reason": "분모가 임직원 수(월 4만 명대)라 전체 값을 감출 일이 없다. 고객사별로 나눌 때 다시 정한다"
+    }
+  },
+  "sql": "WITH act AS (SELECT client_id, employee_count, contract_start, contract_end, LEAST(contract_end, DATE '{month_end}') - GREATEST(contract_start, DATE '{month_start}') + 1 AS cdays, DATE '{month_end}' - DATE '{month_start}' + 1 AS mdays FROM clients WHERE contract_start <= DATE '{month_end}' AND contract_end >= DATE '{month_start}') SELECT (SELECT COUNT(*) FROM requests r JOIN act ON act.client_id = r.client_id WHERE r.request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.request_date BETWEEN act.contract_start AND act.contract_end) AS numerator, (SELECT SUM(employee_count * cdays / mdays) FROM act) AS denominator",
+  "sources": [
+    "requests.request_id",
+    "requests.client_id",
+    "requests.request_date",
+    "clients.client_id",
+    "clients.employee_count",
+    "clients.contract_start",
+    "clients.contract_end"
+  ],
+  "rejected": [
+    {
+      "name": "전체 고객사 90곳 기준 (계약 여부 무시)",
+      "sql": "SELECT (SELECT COUNT(*) FROM requests WHERE request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}') AS numerator, (SELECT CAST(SUM(employee_count) AS BIGINT) FROM clients) AS denominator",
+      "reason": "계약이 끝난 고객사(2025-12 기준 34곳)의 임직원까지 분모에 들어가, 서비스 대상이 아닌 인원으로 나눈다"
+    },
+    {
+      "name": "분자는 계약 여부와 관계없이 전체 신청",
+      "sql": "WITH act AS (SELECT client_id, employee_count, contract_start, contract_end, LEAST(contract_end, DATE '{month_end}') - GREATEST(contract_start, DATE '{month_start}') + 1 AS cdays, DATE '{month_end}' - DATE '{month_start}' + 1 AS mdays FROM clients WHERE contract_start <= DATE '{month_end}' AND contract_end >= DATE '{month_start}') SELECT (SELECT COUNT(*) FROM requests WHERE request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}') AS numerator, (SELECT SUM(employee_count * cdays / mdays) FROM act) AS denominator",
+      "reason": "분자와 분모의 고객사 범위가 달라, 계약이 끝난 고객사의 신청이 분자에만 남는다. 2025-12에 0.56 → 0.91로 1.6배 부풀려진다"
+    },
+    {
+      "name": "회차가 잡힌 신청만 분자로",
+      "sql": "WITH act AS (SELECT client_id, employee_count, contract_start, contract_end, LEAST(contract_end, DATE '{month_end}') - GREATEST(contract_start, DATE '{month_start}') + 1 AS cdays, DATE '{month_end}' - DATE '{month_start}' + 1 AS mdays FROM clients WHERE contract_start <= DATE '{month_end}' AND contract_end >= DATE '{month_start}') SELECT (SELECT COUNT(*) FROM requests r JOIN act ON act.client_id = r.client_id WHERE r.request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.request_date BETWEEN act.contract_start AND act.contract_end AND r.request_id IN (SELECT request_id FROM appointments)) AS numerator, (SELECT SUM(employee_count * cdays / mdays) FROM act) AS denominator",
+      "reason": "데이터의 마지막 달에는 아직 첫 상담이 잡히지 않은 신청이 많아(2025-12 신청 중 110건), 마지막 달만 낮게 나온다"
+    },
+    {
+      "name": "분모를 일할하지 않고 임직원 수 그대로",
+      "sql": "WITH act AS (SELECT client_id, employee_count, contract_start, contract_end FROM clients WHERE contract_start <= DATE '{month_end}' AND contract_end >= DATE '{month_start}') SELECT (SELECT COUNT(*) FROM requests r JOIN act ON act.client_id = r.client_id WHERE r.request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.request_date BETWEEN act.contract_start AND act.contract_end) AS numerator, (SELECT CAST(SUM(employee_count) AS BIGINT) FROM act) AS denominator",
+      "reason": "그 달 중간에 계약이 시작되거나 끝난 고객사의 임직원을 한 달 내내 있었던 것처럼 세어, 분자(계약 기간 안의 신청)와 기간이 어긋난다. 그런 고객사가 있는 달만 값이 낮게 나온다"
+    },
+    {
+      "name": "그 달 내내 계약 중인 고객사만",
+      "sql": "WITH act AS (SELECT client_id, employee_count, contract_start, contract_end, LEAST(contract_end, DATE '{month_end}') - GREATEST(contract_start, DATE '{month_start}') + 1 AS cdays, DATE '{month_end}' - DATE '{month_start}' + 1 AS mdays FROM clients WHERE contract_start <= DATE '{month_end}' AND contract_end >= DATE '{month_start}') SELECT (SELECT COUNT(*) FROM requests r JOIN act ON act.client_id = r.client_id WHERE r.request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND act.cdays = act.mdays) AS numerator, (SELECT CAST(SUM(employee_count) AS BIGINT) FROM act WHERE cdays = mdays) AS denominator",
+      "reason": "계약이 시작되거나 끝나는 달의 실제 신청을 버리고, 그런 고객사가 큰 곳이면 값이 크게 흔들린다 (2025-03 0.75 → 0.78)"
+    }
+  ],
+  "unanswerable": "몇 명이 신청했는지 (임직원 ID가 없어 한 사람이 여러 번 신청해도 따로 센다). 계약 종료일이 갱신 계약을 반영하는지도 데이터로는 알 수 없다",
+  "decision": "2026-11-28 선택: 계약 중 고객사 기준(분자·분모 같은 범위), 월 단위, 대시보드에 전월 대비 증감 표시 / 2026-11-28 추가: 계약 기간 밖 신청은 분자에서 빼고, 분모는 계약 일수로 일할 계산"
+}

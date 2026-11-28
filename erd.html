@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EAP 운영 ERD</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --card:#f6f8fa; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1; --line:#3d444d; --card:#151b23; }
+  }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; line-height:1.6; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: .92rem; }
+  .diagram { background: var(--card); border:1px solid var(--line); border-radius: 8px;
+             padding: 16px; overflow-x: auto; text-align: center; }
+  h2 { font-size: 1.1rem; margin: 28px 0 8px; }
+  .scroll { overflow-x: auto; }
+  table { width:100%; border-collapse: collapse; font-size: .93rem; }
+  th, td { border-bottom:1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td.num { text-align: right; white-space: nowrap; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
+  .note { color: var(--muted); font-size: .88rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EAP 운영 ERD</h1>
+  <p class="sub"><code>data/</code>의 6개 테이블. 컬럼은 키, 그리고 지표 계산에 쓰는 것(데이터 사전의 이용률 · 대기일 · 노쇼율 · 평균 만족도 · 첫 응대 해결률과 기간 필터)만 넣었습니다.
+    선은 컬럼 이름이 아니라 <code>data/*.parquet</code> 값을 조회해서, 자식 쪽 값이 부모 키에 모두 들어 있는 것만 그었습니다 (2026-11-28 기준).</p>
+
+  <div class="diagram">
+<pre class="mermaid">
+erDiagram
+    clients ||--|{ requests : "client_id (7,420건 전부 매칭)"
+    clients ||--|{ inquiries : "client_id (8,587건 전부 매칭)"
+    requests ||--o{ appointments : "request_id (18,596건 전부 매칭)"
+    counselors ||--|{ appointments : "counselor_id (18,596건 전부 매칭)"
+    appointments ||--o| satisfaction : "appt_id (회차 1건당 응답 0~1건)"
+
+    clients {
+        VARCHAR client_id PK "고객사 번호"
+        INTEGER employee_count "임직원 수 (이용률 분모)"
+    }
+    requests {
+        VARCHAR request_id PK "신청 번호"
+        VARCHAR client_id FK "소속 고객사"
+        DATE request_date "신청일 (이용률 기간, 대기일 시작)"
+    }
+    appointments {
+        VARCHAR appt_id PK "회차 번호"
+        VARCHAR request_id FK "신청 번호"
+        VARCHAR counselor_id FK "배정 상담사"
+        DATE appt_date "상담일 (대기일 끝)"
+        INTEGER session_no "회차 (1 = 첫 상담)"
+        VARCHAR status "완료 / 노쇼 / 취소 (노쇼율)"
+    }
+    counselors {
+        VARCHAR counselor_id PK "상담사 번호"
+    }
+    satisfaction {
+        VARCHAR appt_id PK, FK "회차 번호"
+        INTEGER score "만족도 2~5 (평균 만족도)"
+    }
+    inquiries {
+        VARCHAR inquiry_id PK "문의 번호"
+        VARCHAR client_id FK "문의한 고객사"
+        DATE inquiry_date "문의일"
+        INTEGER resolved_first_contact "1 = 첫 응대 해결"
+    }
+</pre>
+  </div>
+  <p class="note">선 끝의 개수 표시는 이 데이터에서 실제로 본 값입니다. 고객사마다 신청 13~330건, 문의 73~121건이 있고, 상담사마다 회차가 89~853건 있습니다.
+    신청 중 110건(모두 2025-12월)은 아직 회차가 없어서 신청 → 회차는 0건부터 시작합니다.<br>
+    <code>region</code>은 clients · counselors · requests에 같은 다섯 값(경기 · 기타 · 대구 · 부산 · 서울)이 있지만, 어느 테이블에서도 값이 유일하지 않습니다. 키가 아니라 분류 값이라 선을 긋지 않았습니다.</p>
+
+  <h2>테이블마다 한 행이 뜻하는 것</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>테이블</th><th>한 행</th><th>행 수</th></tr></thead>
+    <tbody>
+      <tr><td><code>clients</code></td><td>서비스를 계약한 고객사(기업) 1곳.</td><td class="num">90</td></tr>
+      <tr><td><code>counselors</code></td><td>상담사 1명.</td><td class="num">35</td></tr>
+      <tr><td><code>requests</code></td><td>임직원이 낸 서비스 신청 1건. 서비스는 심리상담 · 심리검사 · 특강 중 하나입니다.</td><td class="num">7,420</td></tr>
+      <tr><td><code>appointments</code></td><td>상담 회차 1건. 심리상담은 신청 하나에 1~6회차, 심리검사와 특강은 1회차입니다. 완료 · 노쇼 · 취소가 섞여 있습니다.</td><td class="num">18,596</td></tr>
+      <tr><td><code>satisfaction</code></td><td>완료된 회차에 대한 만족도 응답 1건. 완료 회차 중 약 60%만 응답했습니다.</td><td class="num">9,281</td></tr>
+      <tr><td><code>inquiries</code></td><td>고객사 담당자가 고객센터에 낸 문의 1건(평일만 접수).</td><td class="num">8,587</td></tr>
+    </tbody>
+  </table>
+  </div>
+</main>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  mermaid.initialize({ startOnLoad: true, theme: dark ? "dark" : "default", er: { useMaxWidth: true } });
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+{
+  "headline": ["utilization_rate", "wait_business_days", "no_show_rate"],
+  "trend": ["wait_business_days"]
+}

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "edata9-data": {
+      "type": "stdio",
+      "command": "C:/Users/eunju/notebooks/venv_edata9/Scripts/python.exe",
+      "args": ["tools/duckdb_mcp.py"]
+    }
+  }
+}

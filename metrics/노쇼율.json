@@ -1,0 +1,42 @@
+{
+  "id": "no_show_rate",
+  "name": "노쇼율",
+  "purpose": "월간 보고서에서 예정대로 남아 있던 심리상담 회차 가운데 임직원이 연락 없이 오지 않은 회차가 얼마나 되는지",
+  "kind": "base",
+  "unit": "%",
+  "decimals": 1,
+  "elements": {
+    "numerator": "그 달 심리상담 회차 중 status = '노쇼'인 회차 수",
+    "denominator": "그 달 심리상담 회차 중 취소를 뺀 회차 수 (status가 '완료' 또는 '노쇼')",
+    "period": "월 단위. 회차의 appt_date가 그 달 1일부터 말일까지",
+    "filter": "심리상담 신청의 회차만 (requests.service_type = '심리상담'). 1회차 · 이후 회차를 모두 센다",
+    "exclusion": "취소된 회차(분자 · 분모 모두), 심리검사 · 특강 회차",
+    "min_sample": { "value": null, "reason": "월 단위 전체로 볼 때 분모가 매달 900건 안팎이라 감출 일이 없다. 상담사 · 고객사별로 나눌 때 다시 정한다" }
+  },
+  "sql": "SELECT COUNT(*) FILTER (WHERE a.status = '노쇼') AS numerator, COUNT(*) AS denominator FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.service_type = '심리상담' AND a.status <> '취소'",
+  "sources": ["appointments.request_id", "appointments.appt_date", "appointments.status", "requests.request_id", "requests.service_type"],
+  "rejected": [
+    {
+      "name": "분모에 취소 회차 포함",
+      "sql": "SELECT COUNT(*) FILTER (WHERE a.status = '노쇼') AS numerator, COUNT(*) AS denominator FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.service_type = '심리상담'",
+      "reason": "미리 취소된 회차는 노쇼할 수 없었던 회차인데 분모에 들어가, 취소가 늘면 노쇼율이 낮아 보인다"
+    },
+    {
+      "name": "노쇼와 취소를 합쳐 세기 (미이행률)",
+      "sql": "SELECT COUNT(*) FILTER (WHERE a.status <> '완료') AS numerator, COUNT(*) AS denominator FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.service_type = '심리상담'",
+      "reason": "미리 알린 취소와 연락 없는 노쇼는 운영 대응이 달라, 한 숫자로 합치면 무엇이 늘었는지 알 수 없다"
+    },
+    {
+      "name": "신청 단위 (그 달 노쇼가 한 번이라도 있었던 신청 비율)",
+      "sql": "SELECT COUNT(DISTINCT a.request_id) FILTER (WHERE a.status = '노쇼') AS numerator, COUNT(DISTINCT a.request_id) AS denominator FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND r.service_type = '심리상담' AND a.status <> '취소'",
+      "reason": "그 달 회차가 많은 신청일수록 노쇼가 한 번이라도 들어갈 확률이 높아, 회차 수 구성에 따라 값이 움직인다"
+    },
+    {
+      "name": "모든 서비스 (심리검사 · 특강 포함)",
+      "sql": "SELECT COUNT(*) FILTER (WHERE a.status = '노쇼') AS numerator, COUNT(*) AS denominator FROM appointments a WHERE a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' AND a.status <> '취소'",
+      "reason": "특강 · 심리검사의 노쇼는 개인 상담 노쇼와 뜻이 달라 섞지 않는다 (값 차이는 ±0.2%p로 작다)"
+    }
+  ],
+  "unanswerable": "왜 오지 않았는지, 그리고 노쇼한 임직원이 이후 상담을 그만두었는지",
+  "decision": "2026-11-28 선택: 분모는 취소를 뺀 회차, 분자는 노쇼만, 회차 단위, 심리상담만"
+}

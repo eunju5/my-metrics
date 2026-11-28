@@ -1,0 +1,44 @@
+{
+  "id": "wait_business_days",
+  "name": "대기일 (업무일)",
+  "purpose": "월간 보고서에서 심리상담을 신청한 임직원이 첫 상담까지 평균 몇 업무일을 기다렸는지",
+  "kind": "base",
+  "unit": "업무일",
+  "decimals": 1,
+  "scale": 1,
+  "parts_label": "심리상담 {den}건 평균",
+  "elements": {
+    "numerator": "그 달에 1회차(session_no = 1)가 있었던 심리상담 신청마다 센 대기 업무일의 합. 대기 업무일 = 신청일 다음 날부터 1회차 상담일까지(상담일 포함) 중 월~금요일 수. 토·일요일은 세지 않는다",
+    "denominator": "그 달에 1회차가 있었던 심리상담 신청 수",
+    "period": "월 단위. 첫 상담한 달 기준: 1회차의 appt_date가 그 달 1일부터 말일까지",
+    "filter": "심리상담 신청만 (requests.service_type = '심리상담'). 1회차의 상태(완료 · 노쇼 · 취소)는 가리지 않는다",
+    "exclusion": "심리검사 · 특강 신청. 아직 1회차가 없는 신청은 상담한 달이 없으므로 어느 달에도 들어가지 않는다. 공휴일은 빼지 않는다(데이터에 공휴일 달력이 없음 — 업무일 = 월~금)",
+    "min_sample": { "value": null, "reason": "월 1회차 심리상담이 300건 안팎이라 전체 평균을 감출 일이 없다. 상담사 · 지역별로 나눌 때 다시 정한다" }
+  },
+  "sql": "WITH f1 AS (SELECT r.request_id, r.request_date, a.appt_date FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.session_no = 1 AND r.service_type = '심리상담' AND a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}'), cal AS (SELECT CAST(range AS DATE) AS d FROM range(DATE '{month_start}' - INTERVAL 120 DAY, DATE '{month_end}' + INTERVAL 1 DAY, INTERVAL 1 DAY) WHERE isodow(range) <= 5), bd AS (SELECT f1.request_id, COUNT(cal.d) AS days FROM f1 LEFT JOIN cal ON cal.d > f1.request_date AND cal.d <= f1.appt_date GROUP BY f1.request_id) SELECT CAST(SUM(days) AS BIGINT) AS numerator, COUNT(*) AS denominator FROM bd",
+  "sources": ["appointments.request_id", "appointments.session_no", "appointments.appt_date", "requests.request_id", "requests.request_date", "requests.service_type"],
+  "rejected": [
+    {
+      "name": "신청한 달 기준",
+      "sql": "WITH f1 AS (SELECT r.request_id, r.request_date, a.appt_date FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.session_no = 1 AND r.service_type = '심리상담' AND r.request_date BETWEEN DATE '{month_start}' AND DATE '{month_end}'), cal AS (SELECT CAST(range AS DATE) AS d FROM range(DATE '{month_start}' - INTERVAL 1 DAY, DATE '{month_end}' + INTERVAL 120 DAY, INTERVAL 1 DAY) WHERE isodow(range) <= 5), bd AS (SELECT f1.request_id, COUNT(cal.d) AS days FROM f1 LEFT JOIN cal ON cal.d > f1.request_date AND cal.d <= f1.appt_date GROUP BY f1.request_id) SELECT CAST(SUM(days) AS BIGINT) AS numerator, COUNT(*) AS denominator FROM bd",
+      "reason": "데이터의 마지막 달에는 늦게 잡힐 상담이 아직 없어 빨리 잡힌 신청만 남는다. 2025-12만 실제보다 짧게 나온다"
+    },
+    {
+      "name": "달력일로 세기 (주말 포함)",
+      "sql": "WITH f1 AS (SELECT r.request_id, r.request_date, a.appt_date FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.session_no = 1 AND r.service_type = '심리상담' AND a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}') SELECT CAST(SUM(appt_date - request_date) AS BIGINT) AS numerator, COUNT(*) AS denominator FROM f1",
+      "reason": "상담은 평일에만 열리는데 주말이 끼면 대기일이 늘어나, 운영 속도와 관계없이 값이 움직인다 (2025-12 심리상담 기준 달력일 8.4일 · 업무일 5.8일)"
+    },
+    {
+      "name": "처음으로 완료된 회차까지",
+      "sql": "WITH f1 AS (SELECT r.request_id, r.request_date, MIN(a.appt_date) AS appt_date FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.status = '완료' AND r.service_type = '심리상담' GROUP BY r.request_id, r.request_date HAVING MIN(a.appt_date) BETWEEN DATE '{month_start}' AND DATE '{month_end}'), cal AS (SELECT CAST(range AS DATE) AS d FROM range(DATE '{month_start}' - INTERVAL 120 DAY, DATE '{month_end}' + INTERVAL 1 DAY, INTERVAL 1 DAY) WHERE isodow(range) <= 5), bd AS (SELECT f1.request_id, COUNT(cal.d) AS days FROM f1 LEFT JOIN cal ON cal.d > f1.request_date AND cal.d <= f1.appt_date GROUP BY f1.request_id) SELECT CAST(SUM(days) AS BIGINT) AS numerator, COUNT(*) AS denominator FROM bd",
+      "reason": "배정 속도가 아니라 임직원의 노쇼 · 취소까지 대기일에 섞인다"
+    },
+    {
+      "name": "모든 서비스 (심리검사 · 특강 포함)",
+      "sql": "WITH f1 AS (SELECT r.request_id, r.request_date, a.appt_date FROM appointments a JOIN requests r ON r.request_id = a.request_id WHERE a.session_no = 1 AND a.appt_date BETWEEN DATE '{month_start}' AND DATE '{month_end}'), cal AS (SELECT CAST(range AS DATE) AS d FROM range(DATE '{month_start}' - INTERVAL 120 DAY, DATE '{month_end}' + INTERVAL 1 DAY, INTERVAL 1 DAY) WHERE isodow(range) <= 5), bd AS (SELECT f1.request_id, COUNT(cal.d) AS days FROM f1 LEFT JOIN cal ON cal.d > f1.request_date AND cal.d <= f1.appt_date GROUP BY f1.request_id) SELECT CAST(SUM(days) AS BIGINT) AS numerator, COUNT(*) AS denominator FROM bd",
+      "reason": "심리검사 · 특강은 1회로 끝나는 다른 성격의 서비스라, 섞이면 상담 연결 속도가 아니라 서비스 구성 비율에 따라 값이 움직인다"
+    }
+  ],
+  "unanswerable": "공휴일을 뺀 실제 근무일 기준 대기일, 그리고 대기 중에 신청을 포기한 임직원이 있었는지 (아직 1회차가 없는 신청은 이 지표에 들어가지 않는다)",
+  "decision": "2026-11-28 선택: 첫 상담(1회차)한 달 기준, 업무일(월~금)만, 심리상담만, 평균"
+}
